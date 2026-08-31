@@ -1,4 +1,6 @@
 import time
+from concurrent.futures import ThreadPoolExecutor
+
 from client import complete
 
 KAMPAGNE = {
@@ -55,7 +57,9 @@ def run() -> None:
     print(DSEP)
     print(f"\n  Genererer indhold", end="", flush=True)
 
-    resultater = {kanal: complete(byg_prompt(kanal)) for kanal in KANALER}
+    with ThreadPoolExecutor(max_workers=len(KANALER)) as executor:
+        futures = {kanal: executor.submit(complete, byg_prompt(kanal)) for kanal in KANALER}
+        resultater = {kanal: future.result() for kanal, future in futures.items()}
 
     print(f" ✓\n")
 

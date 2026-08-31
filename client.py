@@ -96,6 +96,11 @@ def _parse_fields(prompt: str) -> dict[str, str]:
 def _local(fields: dict[str, str]) -> dict:
     kanal         = fields.get("kanal", "linkedin")
     kampagne_type = fields.get("type", "tilbud")
+    if kanal not in _CONTENT:
+        raise ValueError(f"Ukendt kanal: {kanal!r}")
+    if kampagne_type not in _CONTENT[kanal]:
+        raise ValueError(f"Ukendt kampagnetype {kampagne_type!r} for kanal {kanal!r}")
+
     ctx = {
         "virksomhed": fields.get("virksomhed", ""),
         "produkt":    fields.get("produkt", ""),
@@ -110,21 +115,34 @@ def _local(fields: dict[str, str]) -> dict:
     return {k: v.format(**ctx) for k, v in template.items()}
 
 
+def _validate_schema(kanal: str, kampagne_type: str, result: dict) -> None:
+    expected_keys = _CONTENT.get(kanal, {}).get(kampagne_type, {}).keys()
+    for key in expected_keys:
+        if not isinstance(result.get(key), str):
+            raise ValueError(f"AI-svar mangler eller har forkert type for felt: {key!r}")
+
+
 def complete(prompt: str, model: str = "gpt-4o") -> dict:
     api_key = os.environ.get("OPENAI_API_KEY")
+    fields = _parse_fields(prompt)
 
     if api_key:
         import openai
-        client   = openai.OpenAI(api_key=api_key)
-        response = client.chat.completions.create(
-            model=model,
-            response_format={"type": "json_object"},
-            messages=[
-                {"role": "system", "content": "Du svarer altid i JSON."},
-                {"role": "user",   "content": prompt},
-            ],
-            temperature=0.4,
-        )
-        return json.loads(response.choices[0].message.content)
+        client = openai.OpenAI(api_key=api_key)
+        try:
+            response = client.chat.completions.create(
+                model=model,
+                response_format={"type": "json_object"},
+                messages=[
+                    {"role": "system", "content": "Du svarer altid i JSON."},
+                    {"role": "user",   "content": prompt},
+                ],
+                temperature=0.4,
+            )
+            result = json.loads(response.choices[0].message.content)
+            _validate_schema(fields.get("kanal", "linkedin"), fields.get("type", "tilbud"), result)
+            return result
+        except (openai.OpenAIError, json.JSONDecodeError, ValueError, TypeError) as e:
+            print(f"  [AI-kald fejlede ({e.__class__.__name__}), falder tilbage til lokale skabeloner]")
 
-    return _local(_parse_fields(prompt))
+    return _local(fields)
